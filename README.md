@@ -10,12 +10,45 @@
 
 ## 1. Danh sách thành viên & Phân công
 
-| STT | Họ và tên | MSSV | GitHub Username | Vai trò / Nhiệm vụ chính |
+### Thành viên nhóm
+
+| STT | Họ và tên | GitHub Username | Email GitHub | Vai trò |
 | :-: | :--- | :--- | :--- | :--- |
-| 1 | `[Thành viên 1]` | `[MSSV]` | `@username1` | `[TCP Server, Multi-threading, Protocol]` |
-| 2 | `[Thành viên 2]` | `[MSSV]` | `@username2` | `[Game Logic Sudoku, Room Manager, Logging]` |
-| 3 | `[Thành viên 3]` | `[MSSV]` | `@username3` | `[Desktop GUI (Tkinter), TCP Client]` |
-| 4 | `[Thành viên 4]` | `[MSSV]` | `@username4` | `[Database, Testing (Functional/Stress) & Báo cáo]` |
+| 1 | Lê Ngô Hữu Đức *(Leader)* | `@DuckIsStudy` | `lengohuuducb2.c3hn2020@gmail.com` | Trưởng nhóm, Kiến trúc mạng & TCP Server |
+| 2 | Nguyễn Tuấn Anh | `@canhchimdoncoi` | `anhnt5677@ut.edu.vn` | Backend: Xử lý kết nối, Validation & Logging |
+| 3 | Võ Phan Quang Lực | `@windy468` | `voluc34@gmail.com` | Backend: Logic Sudoku, Quản lý phòng & CSDL |
+| 4 | Hoàng Gia Long | `@gialong611` | `hoanggialong2006lk@gmail.com` | Client: TCP Client, Luồng nền & Cửa sổ chính |
+| 5 | Ngô Thị Phương Thúy | `@ngothiphuongthuy` | `phuongthuyngo208207@gmail.com` | Client GUI (Tkinter) & Báo cáo (`DOCX`) |
+| 6 | Quách Vĩnh Tiến | `@tiencm0105` | `tiencm0105@gmail.com` | Kiểm thử (Functional/Stress), Slide (`PPTX`) & Demo |
+
+### Phân công công việc chi tiết
+
+1. **Lê Ngô Hữu Đức (Leader) — `@DuckIsStudy`**
+   - Thiết kế kiến trúc Client–Server và giao thức bản tin dùng chung (`Code/Shared/protocol.py`, `constants.py`).
+   - Xây dựng TCP Server đa luồng, vòng lặp lắng nghe kết nối và cấu hình mạng (`Code/Server/main.py`, `server.py`, `config.py`).
+   - Quản lý tiến độ GitHub hàng tuần, kiểm tra quy tắc commit/branch và điều phối tích hợp toàn hệ thống.
+
+2. **Nguyễn Tuấn Anh — `@canhchimdoncoi`**
+   - Xây dựng luồng xử lý từng Client (`Code/Server/client_handler.py`): kiểm tra tính hợp lệ của dữ liệu nhận từ Client, xử lý timeout và ngắt kết nối đột ngột (đảm bảo 1 Client lỗi không làm sập Server hay Client khác).
+   - Xây dựng cơ chế ghi log sự kiện quan trọng phía Server (`Code/Server/logger.py`) và đảm bảo giải phóng socket/tài nguyên khi kết thúc hoặc gặp lỗi.
+
+3. **Võ Phan Quang Lực — `@windy468`**
+   - Xây dựng thuật toán sinh đề Sudoku 9×9, lưu giữ đáp án phía Server và kiểm tra nước đi hợp lệ (`Code/Server/sudoku_logic.py`).
+   - Quản lý vòng đời phòng chơi, ghép 2 người chơi, đồng hồ đếm ngược đồng bộ và phân định thắng/thua/hòa (`Code/Server/room_manager.py`).
+   - Thiết kế lược đồ và kết nối cơ sở dữ liệu (`Code/Server/database.py`, `Extra/db_scripts/init_db.sql`).
+
+4. **Hoàng Gia Long — `@gialong611`**
+   - Xây dựng TCP Client chạy trên luồng nền có timeout và tự động báo lỗi mất kết nối, giúp giao diện không bị treo (`Code/Client/network_client.py`, `config.py`, `main.py`).
+   - Xây dựng cửa sổ ứng dụng chính (`Code/Client/ui/app_window.py`) hiển thị rõ trạng thái mạng (đang kết nối, đang xử lý, thành công, thất bại) và điều hướng giữa các màn hình.
+
+5. **Ngô Thị Phương Thúy — `@ngothiphuongthuy`**
+   - Thiết kế và hiện thực các màn hình giao diện Tkinter: Trang chủ, Sảnh tạo/vào phòng, Bảng Sudoku 9×9 + tiến độ đối thủ, Màn hình kết quả (`home_frame.py`, `lobby_frame.py`, `game_frame.py`, `result_frame.py`).
+   - Vẽ sơ đồ kiến trúc/giao thức (`DOCX/diagrams/`) và biên soạn báo cáo đồ án (`DOCX/`).
+
+6. **Quách Vĩnh Tiến — `@tiencm0105`**
+   - Viết và thực thi kịch bản Functional Test, kiểm thử dữ liệu không hợp lệ và kịch bản mất kết nối đột ngột (`test_functional.py`, `test_invalid_and_disconnect.py`).
+   - Thực hiện Stress Test & Performance Test với tối thiểu 2 mức tải khác nhau (`test_stress.py`), lưu log và ảnh chụp bằng chứng (`Extra/test_logs/`, `DOCX/test_evidence/`).
+   - Thiết kế slide thuyết trình (`PPTX/`) và quay/biên tập video demo sản phẩm.
 
 *(Mỗi thành viên commit bằng tài khoản GitHub cá nhân; commit message mô tả rõ thay đổi, tránh dùng chung chung như `update`, `fix`, `final`.)*
 
