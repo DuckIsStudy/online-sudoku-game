@@ -14,7 +14,7 @@ class GameFrame(tk.Frame):
 
         self.info_label = tk.Label(
             header,
-            text="Difficulty: Easy",
+            text="Player 1 | Easy",
             font=("Helvetica", 12, "bold"),
             bg="#F8FAFC",
             fg="#0F172A",
@@ -139,11 +139,25 @@ class GameFrame(tk.Frame):
         self.bind_all("<Key>", self._on_key)
 
     def on_show(self):
-        self.info_label.config(text=f"Difficulty: {self.app.state['difficulty']}")
+        self._update_header()
         self.status_label.config(text="Click a cell and press 1–9 (or use keypad below)", fg="#64748B")
         self.select_cell(0, 0)
         self.render_board()
         self._start_timer()
+
+    def _update_header(self):
+        player = self.app.state["active_player"]
+        diff = self.app.state["difficulty"]
+        mode = self.app.state["mode"]
+        self.info_label.config(text=f"{player}  |  {diff}  ({mode})")
+
+    def _advance_turn(self):
+        players = self.app.state["players"]
+        if self.app.state["mode"] == "Turn-Based" and len(players) > 1:
+            next_idx = (self.app.state["turn_index"] + 1) % len(players)
+            self.app.state["turn_index"] = next_idx
+            self.app.state["active_player"] = players[next_idx]
+            self._update_header()
 
     def _start_timer(self):
         self._stop_timer()
@@ -205,6 +219,10 @@ class GameFrame(tk.Frame):
             self.app.state["completed"] = True
             self._stop_timer()
             self.app.show_frame("result")
+            return
+
+        if val != 0:
+            self._advance_turn()
 
     def solve_board(self):
         for r in range(9):

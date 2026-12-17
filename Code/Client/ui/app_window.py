@@ -9,12 +9,19 @@ class AppWindow(tk.Tk):
     def __init__(self):
         super().__init__()
         self.title("Sudoku")
-        self.geometry("560x680")
-        self.minsize(520, 620)
+        self.geometry("680x700")
+        self.minsize(600, 640)
         self.configure(bg="#F8FAFC")
 
         self.state = {
             "difficulty": "Easy",
+            "mode": "Solo",
+            "players": ["Player 1"],
+            "active_player": "Player 1",
+            "turn_index": 0,
+            "player_stats": {
+                "Player 1": {"games": 0, "wins": 0, "best_seconds": None}
+            },
             "puzzle": [],
             "solution": [],
             "board": [],
@@ -53,3 +60,4 @@ class AppWindow(tk.Tk):
 if __name__ == "__main__":
     app = AppWindow()
     app.mainloop()
+    
