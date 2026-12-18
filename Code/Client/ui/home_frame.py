@@ -13,7 +13,7 @@ class HomeFrame(tk.Frame):
             center,
             text="SUDOKU",
             font=("Helvetica", 38, "bold"),
-            bg="#F8FAFC",
+            bg="#B80CA4",
             fg="#0F172A",
         ).pack(pady=(0, 8))
 
@@ -21,8 +21,8 @@ class HomeFrame(tk.Frame):
             center,
             text="Classic 9x9 Logic Puzzle",
             font=("Helvetica", 13),
-            bg="#F8FAFC",
-            fg="#475569",
+            bg="#94215B",
+            fg="#000000",
         ).pack(pady=(0, 32))
 
         tk.Button(
