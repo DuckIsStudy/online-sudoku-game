@@ -1,0 +1,45 @@
+name: Client Tests
+
+on:
+  push:
+    branches:
+      - main
+      - Gia-Long
+    paths:
+      - "Code/Client/**"
+      - ".github/workflows/client-tests.yml"
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "Code/Client/**"
+      - ".github/workflows/client-tests.yml"
+
+jobs:
+  client-unit-tests:
+    name: Python Client Config & TCP Socket Tests
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Client dependencies
+        run: |
+          python -m pip install --upgrade pip
+          if [ -s Code/Client/requirements.txt ]; then
+            pip install -r Code/Client/requirements.txt
+          fi
+
+      - name: Verify Python syntax
+        run: |
+          python -m py_compile Code/Client/config.py Code/Client/network_client.py Code/Client/tests/test_network_client.py
+
+      - name: Run Client unit & socket tests
+        run: |
+          python -m unittest discover -s Code/Client/tests -v
