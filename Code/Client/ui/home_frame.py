@@ -20,10 +20,10 @@ class HomeFrame(tk.Frame):
 
         tk.Label(
             center,
-            text="Online Multiplayer Logic Puzzple",
+            text="Online Multiplayer Logic Puzzle",
             font=("Helvetica", 13),
             bg=THEME["bg_main"],
-            fg=THEME{"text_muted"},
+            fg=THEME["text_muted"],
         ).pack(pady=(0, 32))
 
         tk.Button(
