@@ -38,7 +38,7 @@ jobs:
 
       - name: Verify Python syntax
         run: |
-          python -m py_compile Code/Client/config.py Code/Client/network_client.py Code/Client/tests/test_network_client.py
+          python -m py_compile Code/Client/config.py Code/Client/network_client.py Code/Client/main.py Code/Client/ui/__init__.py Code/Client/ui/app_window.py Code/Client/tests/test_network_client.py
 
       - name: Run Client unit & socket tests
         run: |
