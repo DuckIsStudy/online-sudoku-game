@@ -5,13 +5,8 @@ from Shared.constants import (
     MSG_ERROR,
     MSG_GAME_START,
     MSG_JOIN_ROOM,
-    MSG_LOGIN,
-    MSG_LOGIN_OK,
-    MSG_OPPONENT_LEFT,
-    MSG_READY,
-    MSG_ROOM_JOINED,
-    MSG_ROOM_UPDATE,
-    MSG_SET_DIFFICULTY,
+    MSG_ROOM_CREATED,
+    MSG_LOBBY_UPDATE,
     THEME,
 )
 
@@ -44,14 +39,9 @@ class LobbyFrame(tk.Frame):
         self.app.state.setdefault("host", self.config_data.server_host)
         self.app.state.setdefault("port", self.config_data.server_port)
         self.app.state.setdefault("username", "")
-        self.app.state.setdefault("difficulty", "Easy")
         self.app.state.setdefault("room_code", "")
         self.app.state.setdefault("players", [])
-        self.app.state.setdefault("ready", [])
-
-        self.diff_var = tk.StringVar(
-            value=self.app.state["difficulty"]
-        )
+        self.app.state.setdefault("room_status", "")
 
         # Khởi tạo NetworkClient.
         self.net = NetworkClient(config=self.config_data)
@@ -188,32 +178,6 @@ class LobbyFrame(tk.Frame):
             command=self.join_room,
         ).pack(side="left")
 
-        # DIFFICULTY ROW
-        diff_row = tk.Frame(box, bg=THEME["bg_main"])
-        diff_row.pack(fill="x", pady=(0, 12))
-
-        tk.Label(
-            diff_row,
-            text="Difficulty:",
-            font=("Helvetica", 11, "bold"),
-            bg=THEME["bg_main"],
-            fg=THEME["text_main"],
-        ).pack(side="left", padx=(0, 8))
-
-        for d in ("Easy", "Medium", "Hard"):
-            tk.Radiobutton(
-                diff_row,
-                text=d,
-                variable=self.diff_var,
-                value=d,
-                font=("Helvetica", 11),
-                bg=THEME["bg_main"],
-                fg=THEME["text_main"],
-                activebackground=THEME["bg_main"],
-                selectcolor=THEME["bg_unit"],
-                command=self.on_diff_change,
-            ).pack(side="left", padx=6)
-
         # ROOM INFORMATION
         self.room_info = tk.Label(
             box,
@@ -239,23 +203,6 @@ class LobbyFrame(tk.Frame):
             fg=THEME["error"],
         )
         self.status_lbl.pack(pady=(0, 10))
-
-        # READY BUTTON
-        self.ready_btn = tk.Button(
-            box,
-            text="Ready",
-            font=("Helvetica", 13, "bold"),
-            bg=THEME["btn_primary"],
-            fg="#FFFFFF",
-            activebackground=THEME["btn_primary_hover"],
-            relief="flat",
-            padx=28,
-            pady=10,
-            cursor="hand2",
-            state="disabled",
-            command=self.send_ready,
-        )
-        self.ready_btn.pack()
 
     # HOME BUTTON
     def _create_home_button(self, parent):
@@ -334,7 +281,7 @@ class LobbyFrame(tk.Frame):
 
     # NETWORK CONNECTION
     def connect_and_login(self):
-        """Kết nối TCP Server và chuẩn bị đăng nhập."""
+        """Kết nối TCP Server."""
 
         if self.net.is_connected or self._connecting:
             self.status_lbl.config(
@@ -386,21 +333,15 @@ class LobbyFrame(tk.Frame):
 
         threading.Thread(
             target=self._connect_worker,
-            args=(host, port, name),
+            args=(host, port),
             daemon=True,
         ).start()
 
-    def _connect_worker(self, host, port, name):
+    def _connect_worker(self, host, port):
         """Kết nối TCP trong luồng phụ."""
 
         try:
             self.net.connect(host, port)
-
-            # CẦN BỔ SUNG:
-            # Gửi MSG_LOGIN bằng NetworkClient.send_message().
-            # Chưa có cấu trúc payload LOGIN.
-            # Cần Shared/protocol.py và Server/client_handler.py.
-            pass
 
             self.receive_thread = threading.Thread(
                 target=self._receive_loop,
@@ -411,8 +352,8 @@ class LobbyFrame(tk.Frame):
             self.after(
                 0,
                 lambda: self.status_lbl.config(
-                    text="TCP connected. Login protocol is pending.",
-                    fg=THEME["text_muted"],
+                    text="Connected to server.",
+                    fg=THEME["success"],
                 ),
             )
 
@@ -474,16 +415,28 @@ class LobbyFrame(tk.Frame):
             )
             return
 
-        # CẦN BỔ SUNG:
-        # Gửi MSG_CREATE_ROOM bằng send_message(action, payload).
-        # Test NetworkClient chỉ kiểm tra gửi JSON qua TCP,
-        # chưa xác nhận payload CREATE_ROOM của game.
-        # Cần Shared/protocol.py và Server/client_handler.py.
-        pass
+        nickname = self.app.state["username"]
+
+        try:
+            self.net.send_message(
+                MSG_CREATE_ROOM,
+                {"nickname": nickname},
+            )
+
+            self.status_lbl.config(
+                text="Create room request sent.",
+                fg=THEME["text_muted"],
+            )
+
+        except (NetworkClientError, OSError) as exc:
+            self.status_lbl.config(
+                text=f"Cannot create room: {exc}",
+                fg=THEME["error"],
+            )
 
     # JOIN ROOM
     def join_room(self):
-        """Xử lý yêu cầu tham gia phòng."""
+        """Gửi yêu cầu tham gia phòng."""
 
         code = self.code_entry.get().strip()
 
@@ -501,46 +454,27 @@ class LobbyFrame(tk.Frame):
             )
             return
 
-        # CẦN BỔ SUNG:
-        # Gửi MSG_JOIN_ROOM và mã phòng đến Server.
-        # Chưa có cấu trúc payload được xác nhận.
-        # Cần Shared/protocol.py và Server/room_manager.py.
-        pass
+        nickname = self.app.state["username"]
 
-    # CHANGE DIFFICULTY
-    def on_diff_change(self):
-        """Lưu độ khó được chọn."""
+        try:
+            self.net.send_message(
+                MSG_JOIN_ROOM,
+                {
+                    "room_code": code,
+                    "nickname": nickname,
+                },
+            )
 
-        difficulty = self.diff_var.get()
-        self.app.state["difficulty"] = difficulty
-
-        if self.app.state["room_code"] and self.net.is_connected:
-
-            # CẦN BỔ SUNG:
-            # Gửi MSG_SET_DIFFICULTY đến Server.
-            # Chưa có cấu trúc payload được xác nhận.
-            # Cần Shared/protocol.py và Server/room_manager.py.
-            pass
-
-    # READY
-    def send_ready(self):
-        """Xử lý trạng thái Ready."""
-
-        if not self.net.is_connected:
             self.status_lbl.config(
-                text="Not connected to server.",
+                text="Join room request sent.",
+                fg=THEME["text_muted"],
+            )
+
+        except (NetworkClientError, OSError) as exc:
+            self.status_lbl.config(
+                text=f"Cannot join room: {exc}",
                 fg=THEME["error"],
             )
-            return
-
-        if not self.app.state["room_code"]:
-            return
-
-        # CẦN BỔ SUNG:
-        # Gửi MSG_READY đến Server.
-        # Chưa có cấu trúc payload được xác nhận.
-        # Cần Shared/protocol.py và Server/room_manager.py.
-        pass
 
     # REFRESH ROOM INFORMATION
     def _refresh_room_box(self):
@@ -551,89 +485,81 @@ class LobbyFrame(tk.Frame):
 
         if not code:
             self.room_info.config(text="Not in a room")
-            self.ready_btn.config(
-                state="disabled",
-                text="Ready",
-            )
             return
 
         players = st["players"]
-        ready = set(st["ready"])
 
         lines = [
-            f"Room: {code}  |  Difficulty: {st['difficulty']}"
+            f"Room: {code}",
+            f"Status: {st['room_status']}",
         ]
 
-        for i in range(2):
-            if i < len(players):
-                player = players[i]
-
-                mark = (
-                    " [READY]"
-                    if player in ready
-                    else " [Not Ready]"
-                )
-
-                lines.append(f"Player {i + 1}: {player}{mark}")
-
-            else:
-                lines.append(f"Player {i + 1}: (Waiting...)")
+        for i, player in enumerate(players, start=1):
+            lines.append(f"Player {i}: {player}")
 
         self.room_info.config(text="\n".join(lines))
-
-        can_ready = (
-            len(players) == 2
-            and st["username"] not in ready
-        )
-
-        self.ready_btn.config(
-            state="normal" if can_ready else "disabled",
-            text="Ready",
-        )
 
     # HANDLE SERVER MESSAGE
     def on_net_message(self, msg: dict):
         """Phân loại message nhận được từ Server."""
 
-        # NetworkClient xác nhận message có cấu trúc:
-        # {"action": "...", "payload": {...}}
+        # NetworkClient xác nhận message có cấu trúc: {"action": "...", "payload": {...}}
         action = msg.get("action")
         payload = msg.get("payload", {})
 
         if not isinstance(payload, dict):
             return
 
-        if action == MSG_LOGIN_OK:
+        if action == MSG_ROOM_CREATED:
+            # README: ROOM_CREATED có room_code và status.
+            self.app.state["room_code"] = payload.get(
+                "room_code", ""
+            )
+            self.app.state["room_status"] = payload.get(
+                "status", ""
+            )
 
-            # CẦN BỔ SUNG:
-            # Xác định các trường trong payload phản hồi LOGIN.
-            # Cần Shared/protocol.py và Server/client_handler.py.
-            pass
+            if self.app.state["room_code"]:
+                self.code_entry.delete(0, tk.END)
+                self.code_entry.insert(
+                    0,
+                    self.app.state["room_code"],
+                )
 
-        elif action in (
-            MSG_ROOM_JOINED,
-            MSG_ROOM_UPDATE,
-            MSG_OPPONENT_LEFT,
-        ):
+            self._refresh_room_box()
 
-            # CẦN BỔ SUNG:
-            # Xác định payload chứa room_code, difficulty, players và ready như thế nào.
-            # Cần Shared/protocol.py và Server/room_manager.py.
-            pass
+            self.status_lbl.config(
+                text="Room created.",
+                fg=THEME["success"],
+            )
+
+        elif action == MSG_LOBBY_UPDATE:
+            # README: LOBBY_UPDATE có players và status.
+            self.app.state["players"] = payload.get(
+                "players", []
+            )
+            self.app.state["room_status"] = payload.get(
+                "status", ""
+            )
+
+            self._refresh_room_box()
 
         elif action == MSG_GAME_START:
-
-            # CẦN BỔ SUNG:
-            # Đối chiếu cấu trúc puzzle, board, turn, scores và mistakes với Game Frame.
-            # Cần Server/sudoku_logic.py, game_frame.py và app_window.py để xác nhận show_frame("game").
+            # README xác nhận GAME_START có: board, duration_seconds, players.
+            # Chưa tự chuyển màn hình vì cần đối chiếu cấu trúc GameFrame và app_window.py.
             pass
 
         elif action == MSG_ERROR:
+            # README: ERROR có code và message.
+            error_message = payload.get(
+                "message",
+                "Unknown server error.",
+            )
 
-            # CẦN BỔ SUNG:
-            # Xác định trường nội dung lỗi trong payload.
-            # Cần Shared/protocol.py và Server/client_handler.py.
-            pass
+            self.status_lbl.config(
+                text=error_message,
+                fg=THEME["error"],
+            )
 
     # CLEAN UP NETWORK
     def close_connection(self):
