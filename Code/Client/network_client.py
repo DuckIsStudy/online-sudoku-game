@@ -1,12 +1,13 @@
-"""Khung kết nối TCP Client có timeout và đóng gói bản tin JSON (Length-Prefixed)."""
+"""Quản lý kết nối TCP Client có timeout, đóng gói JSON (Length-Prefixed) và luồng nền nhận dữ liệu."""
 
 from enum import Enum
 import json
+import queue
 import socket
 import struct
 import threading
 import time
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 try:
     from Code.Client.config import ClientConfig, load_config
@@ -40,7 +41,7 @@ class FrameError(NetworkClientError):
 
 
 class NetworkClient:
-    """Quản lý kết nối TCP Socket đến Server cho Desktop Client."""
+    """Quản lý kết nối TCP Socket đến Server và hàng đợi sự kiện cho Desktop Client."""
 
     def __init__(
         self,
@@ -56,6 +57,12 @@ class NetworkClient:
         self._last_error: str = ""
         self._on_state_change = on_state_change
 
+        # Luồng nền nhận dữ liệu + hàng đợi sự kiện thread-safe cho GUI Tkinter
+        self.event_queue: "queue.Queue[Dict[str, Any]]" = queue.Queue()
+        self._stop_event = threading.Event()
+        self._recv_thread: Optional[threading.Thread] = None
+        self._heartbeat_thread: Optional[threading.Thread] = None
+
     @property
     def state(self) -> ConnectionState:
         return self._state
@@ -68,6 +75,10 @@ class NetworkClient:
     def is_connected(self) -> bool:
         return self._state == ConnectionState.CONNECTED and self._sock is not None
 
+    @property
+    def is_receiving(self) -> bool:
+        return self._recv_thread is not None and self._recv_thread.is_alive()
+
     def _set_state(self, new_state: ConnectionState, detail: str = "") -> None:
         self._state = new_state
         if new_state == ConnectionState.ERROR:
@@ -75,6 +86,7 @@ class NetworkClient:
         elif new_state == ConnectionState.CONNECTED:
             self._last_error = ""
 
+        self.event_queue.put({"type": "state", "state": new_state, "detail": detail})
         if self._on_state_change is not None:
             self._on_state_change(new_state, detail)
 
@@ -88,7 +100,6 @@ class NetworkClient:
         if not (1 <= target_port <= 65535):
             raise ValueError("Port phải nằm trong khoảng 1–65535.")
 
-        # Đảm bảo đóng kết nối cũ (nếu có) trước khi mở kết nối mới
         self.disconnect()
         self._set_state(ConnectionState.CONNECTING, f"Đang kết nối tới {target_host}:{target_port}...")
 
@@ -110,6 +121,59 @@ class NetworkClient:
 
         self._sock = sock
         self._set_state(ConnectionState.CONNECTED, f"Đã kết nối tới {target_host}:{target_port}.")
+
+    def start_receiving(self, enable_heartbeat: bool = False) -> None:
+        """Khởi động luồng nền nhận bản tin từ Server để không làm treo giao diện."""
+        if not self.is_connected:
+            raise NetworkClientError("Cần kết nối tới Server trước khi bật luồng nhận dữ liệu.")
+        if self.is_receiving:
+            return
+
+        self._stop_event.clear()
+        self._recv_thread = threading.Thread(
+            target=self._receive_loop,
+            name="ClientRecvThread",
+            daemon=True,
+        )
+        self._recv_thread.start()
+
+        if enable_heartbeat:
+            self._heartbeat_thread = threading.Thread(
+                target=self._heartbeat_loop,
+                name="ClientHeartbeatThread",
+                daemon=True,
+            )
+            self._heartbeat_thread.start()
+
+    def stop_receiving(self, join_timeout: float = 1.0) -> None:
+        """Dừng luồng nền nhận dữ liệu và luồng heartbeat."""
+        self._stop_event.set()
+        current = threading.current_thread()
+
+        if self._recv_thread is not None and self._recv_thread is not current:
+            self._recv_thread.join(timeout=join_timeout)
+        self._recv_thread = None
+
+        if self._heartbeat_thread is not None and self._heartbeat_thread is not current:
+            self._heartbeat_thread.join(timeout=join_timeout)
+        self._heartbeat_thread = None
+
+    def poll_event(self) -> Optional[Dict[str, Any]]:
+        """Lấy 1 sự kiện từ hàng đợi (non-blocking), trả về None nếu rỗng."""
+        try:
+            return self.event_queue.get_nowait()
+        except queue.Empty:
+            return None
+
+    def drain_events(self) -> List[Dict[str, Any]]:
+        """Lấy toàn bộ sự kiện đang chờ trong hàng đợi theo đúng thứ tự."""
+        events: List[Dict[str, Any]] = []
+        while True:
+            ev = self.poll_event()
+            if ev is None:
+                break
+            events.append(ev)
+        return events
 
     def send_message(self, action: str, payload: Optional[Dict[str, Any]] = None) -> None:
         """Đóng gói bản tin theo chuẩn 4-byte length prefix + JSON và gửi lên Server."""
@@ -184,31 +248,72 @@ class NetworkClient:
         self.send_message("PING", {"timestamp": time.time()})
 
     def disconnect(self) -> None:
-        """Đóng kết nối TCP và giải phóng tài nguyên socket (an toàn khi gọi nhiều lần)."""
+        """Đóng kết nối TCP, dừng luồng nền và giải phóng tài nguyên socket."""
+        self._stop_event.set()
         sock = self._sock
         self._sock = None
         if sock is not None:
             self._safe_close_socket(sock)
 
+        self.stop_receiving()
+
         if self._state != ConnectionState.DISCONNECTED:
             self._set_state(ConnectionState.DISCONNECTED, "Đã ngắt kết nối.")
 
+    def _receive_loop(self) -> None:
+        """Vòng lặp chạy trên luồng nền để đọc bản tin từ Server và đẩy vào event_queue."""
+        while not self._stop_event.is_set() and self.is_connected:
+            was_stopping = self._stop_event.is_set()
+            try:
+                msg = self.recv_message()
+            except ConnectionTimeoutError:
+                # Chưa có dữ liệu mới trong khoảng socket_timeout -> tiếp tục chờ nếu chưa dừng
+                continue
+            except (FrameError, NetworkClientError) as exc:
+                if not was_stopping:
+                    self.event_queue.put({"type": "error", "error": str(exc)})
+                break
+
+            if msg is None:
+                if not was_stopping:
+                    self.event_queue.put(
+                        {"type": "disconnected", "detail": "Server đã đóng kết nối."}
+                    )
+                break
+
+            self.event_queue.put({"type": "message", "data": msg})
+
+    def _heartbeat_loop(self) -> None:
+        """Gửi PING định kỳ theo heartbeat_interval để giữ kết nối sống."""
+        interval = self.config.heartbeat_interval
+        while not self._stop_event.wait(timeout=interval):
+            if not self.is_connected:
+                break
+            try:
+                self.ping()
+            except NetworkClientError:
+                break
+
     def _recv_exact(self, num_bytes: int, allow_clean_eof: bool) -> Optional[bytes]:
         """Đọc chính xác num_bytes từ TCP stream để tránh nhận gói tin bị cắt mảnh."""
-        assert self._sock is not None
+        sock = self._sock
+        if sock is None:
+            return None
+
         chunks = []
         bytes_read = 0
 
         while bytes_read < num_bytes:
             try:
-                chunk = self._sock.recv(num_bytes - bytes_read)
+                chunk = sock.recv(num_bytes - bytes_read)
             except socket.timeout as exc:
-                # Chỉ giữ kết nối nếu chưa đọc dở byte nào của frame hiện tại
                 if bytes_read == 0 and allow_clean_eof:
                     raise ConnectionTimeoutError("Hết thời gian chờ dữ liệu từ Server.") from exc
                 self._handle_connection_failure("Hết thời gian khi đang nhận dở gói tin.")
                 raise ConnectionTimeoutError(self._last_error) from exc
             except OSError as exc:
+                if self._stop_event.is_set():
+                    return None
                 self._handle_connection_failure(f"Mất kết nối tới Server ({exc}).")
                 raise NetworkClientError(self._last_error) from exc
 

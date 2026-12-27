@@ -1,4 +1,4 @@
-"""Kiểm thử cấu hình Client và khung kết nối TCP NetworkClient (Tuần 1)."""
+"""Kiểm thử cấu hình Client, TCP NetworkClient (đồng bộ & luồng nền) và AppWindow."""
 
 import json
 from pathlib import Path
@@ -7,6 +7,7 @@ import struct
 import tempfile
 import threading
 import time
+import tkinter as tk
 import unittest
 
 from Code.Client.config import ClientConfig, load_config
@@ -18,6 +19,7 @@ from Code.Client.network_client import (
     NetworkClient,
     NetworkClientError,
 )
+from Code.Client.ui.app_window import AppWindow
 
 
 def _pack_frame(payload: dict) -> bytes:
@@ -76,7 +78,6 @@ class TestNetworkClient(unittest.TestCase):
         def server_worker():
             conn, _ = server_sock.accept()
             with conn:
-                # Đọc 2 bản tin từ Client: CREATE_ROOM và PING
                 for _ in range(2):
                     hdr = conn.recv(4)
                     (length,) = struct.unpack(HEADER_FORMAT, hdr)
@@ -85,7 +86,6 @@ class TestNetworkClient(unittest.TestCase):
                         body += conn.recv(length - len(body))
                     received_from_client.append(json.loads(body.decode("utf-8")))
 
-                # Gửi phản hồi bị cắt thành nhiều mảnh nhỏ để kiểm tra _recv_exact
                 reply = _pack_frame(
                     {"action": "ROOM_CREATED", "payload": {"room_code": "A7K2P9", "status": "WAITING"}}
                 )
@@ -110,13 +110,12 @@ class TestNetworkClient(unittest.TestCase):
             self.assertEqual(msg["action"], "ROOM_CREATED")
             self.assertEqual(msg["payload"]["room_code"], "A7K2P9")
 
-            # Server đóng kết nối -> recv_message() trả về None và tự giải phóng
             eof_msg = client.recv_message()
             self.assertIsNone(eof_msg)
             self.assertFalse(client.is_connected)
             self.assertEqual(client.state, ConnectionState.DISCONNECTED)
         finally:
-            client.disconnect()  # Idempotent
+            client.disconnect()
             server_sock.close()
             thread.join(timeout=2.0)
 
@@ -128,7 +127,6 @@ class TestNetworkClient(unittest.TestCase):
         self.assertIn(ConnectionState.DISCONNECTED, states)
 
     def test_connect_refused_sets_error_state(self):
-        # Lấy 1 port chưa có tiến trình nào lắng nghe
         temp_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         temp_sock.bind(("127.0.0.1", 0))
         unused_port = temp_sock.getsockname()[1]
@@ -161,7 +159,6 @@ class TestNetworkClient(unittest.TestCase):
         with NetworkClient(config=cfg) as client:
             with self.assertRaises(ConnectionTimeoutError):
                 client.recv_message()
-            # Timeout trước khi có byte nào đến không được phá hỏng kết nối
             self.assertTrue(client.is_connected)
 
         hold_event.set()
@@ -177,7 +174,6 @@ class TestNetworkClient(unittest.TestCase):
         def truncated_server():
             conn, _ = server_sock.accept()
             with conn:
-                # Khai báo 50 byte nhưng chỉ gửi 5 byte rồi đóng socket
                 conn.sendall(struct.pack(HEADER_FORMAT, 50) + b"hello")
 
         t = threading.Thread(target=truncated_server, daemon=True)
@@ -226,6 +222,69 @@ class TestNetworkClient(unittest.TestCase):
             client.disconnect()
             server_sock.close()
             t.join(timeout=2.0)
+
+    def test_background_receive_thread_and_event_queue(self):
+        server_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        server_sock.bind(("127.0.0.1", 0))
+        server_sock.listen(1)
+        port = server_sock.getsockname()[1]
+
+        def server_worker():
+            conn, _ = server_sock.accept()
+            with conn:
+                conn.sendall(_pack_frame({"action": "LOBBY_UPDATE", "payload": {"players": ["Long"]}}))
+                time.sleep(0.05)
+                conn.sendall(_pack_frame({"action": "PONG", "payload": {"ok": True}}))
+                time.sleep(0.05)
+
+        t = threading.Thread(target=server_worker, daemon=True)
+        t.start()
+
+        cfg = ClientConfig(server_host="127.0.0.1", server_port=port, connect_timeout=1.0, socket_timeout=0.3)
+        client = NetworkClient(config=cfg)
+        try:
+            client.connect()
+            client.start_receiving(enable_heartbeat=False)
+            self.assertTrue(client.is_receiving)
+
+            deadline = time.time() + 2.0
+            collected = []
+            while time.time() < deadline:
+                collected.extend(client.drain_events())
+                if any(ev.get("type") == "disconnected" for ev in collected):
+                    break
+                time.sleep(0.02)
+
+            messages = [ev["data"]["action"] for ev in collected if ev.get("type") == "message"]
+            self.assertEqual(messages, ["LOBBY_UPDATE", "PONG"])
+            self.assertTrue(any(ev.get("type") == "disconnected" for ev in collected))
+        finally:
+            client.disconnect()
+            server_sock.close()
+            t.join(timeout=2.0)
+
+
+class TestAppWindow(unittest.TestCase):
+    def test_app_window_status_and_navigation(self):
+        try:
+            app = AppWindow(config=ClientConfig())
+        except tk.TclError as exc:
+            self.skipTest(f"Môi trường không có màn hình GUI (headless): {exc}")
+            return
+
+        try:
+            self.assertIn("home", app.frames)
+            self.assertIn("lobby", app.frames)
+            self.assertIn("game", app.frames)
+            self.assertIn("result", app.frames)
+
+            app.set_status("Đang xử lý yêu cầu...", "pending")
+            self.assertIn("Đang xử lý", app.status_badge.cget("text"))
+
+            app.show_frame("lobby")
+            app.show_frame("home")
+        finally:
+            app.on_close()
 
 
 if __name__ == "__main__":
